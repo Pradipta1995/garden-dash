@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Garden Dash — Kids 2D Game</title>
+  <style>
+    :root{
+      --bg:#f3fbff;
+      --fg:#1f2937; /* slate-800 */
+      --accent:#22c55e; /* green-500 */
+      --accent-2:#06b6d4; /* cyan-500 */
+      --danger:#ef4444; /* red-500 */
+      --card:#ffffff;
+      --shadow: 0 10px 30px rgba(31,41,55,.15);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; font-family: ui-rounded, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      color:var(--fg); background:linear-gradient(180deg, var(--bg), #e6f7ff);
+      display:flex; align-items:center; justify-content:center; padding:16px;
+    }
+    .app{ width: min(100%, 920px); }
+    .frame{ position:relative; background:var(--card); border-radius:24px; box-shadow:var(--shadow); padding:16px; }
+    header{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 8px 16px; }
+    header h1{ font-size: clamp(20px, 3vw, 28px); margin:0; letter-spacing:.5px; }
+    header .controls{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    button, .btn{ appearance:none; border:0; border-radius:14px; padding:10px 14px; font-weight:700; cursor:pointer; box-shadow: var(--shadow); background:var(--accent); color:white; transition: transform .05s ease; }
+    button:active{ transform:translateY(1px) }
+    .btn-secondary{ background:var(--accent-2); }
+    .btn-ghost{ background:#fff; color:var(--fg); box-shadow: inset 0 0 0 2px rgba(31,41,55,.1), var(--shadow); }
+    .btn-danger{ background:var(--danger); }
+    .hud{ display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:8px; margin-top:8px; }
+    .card{ background:var(--card); border-radius:16px; box-shadow:var(--shadow); padding:10px 12px; display:flex; align-items:center; justify-content:center; gap:8px; font-weight:800; }
+
+    /* Canvas wrapper keeps aspect */
+    .canvas-wrap{ position:relative; border-radius:18px; overflow:hidden; box-shadow:var(--shadow); background:linear-gradient(#c7f9cc,#a0e7e5); touch-action:none; }
+    canvas{ display:block; width:100%; height:auto; aspect-ratio: 16/9; background:transparent; cursor: none; }
+
+    /* Start overlay */
+    .overlay{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; backdrop-filter: blur(6px); background: rgba(255,255,255,.6); }
+    .panel{ background:white; border-radius:20px; box-shadow:var(--shadow); padding:24px; width:min(90%, 560px); text-align:center; }
+    .panel h2{ margin-top:0; }
+    .panel .btn-row{ display:flex; justify-content:center; gap:12px; margin-top:16px; }
+
+    /* High-contrast focus */
+    :focus-visible{ outline: 3px solid #111827; outline-offset: 2px; border-radius: 10px; }
+
+    @media (prefers-reduced-motion: reduce){
+      *{ animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+    }
+
+    /* Optional: hidden test log (enable with #test in URL) */
+    #testLog{ display:none; white-space:pre-wrap; background:#fff; border-radius:12px; box-shadow:var(--shadow); padding:12px; margin-top:12px; }
+    #testLog.show{ display:block; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="frame" role="application" aria-label="Garden Dash game">
+      <header>
+        <h1>🌈 Garden Dash — Kids 2D Game</h1>
+        <div class="controls">
+          <button id="startBtn" class="btn">Start</button>
+          <button id="pauseBtn" class="btn-ghost">Pause</button>
+          <button id="muteBtn" class="btn-secondary" aria-pressed="false">🔊 Sound</button>
+          <button id="resetBtn" class="btn-danger">Reset</button>
+        </div>
+      </header>
+
+      <div class="hud" aria-label="Game stats">
+        <div class="card">Score: <span id="score">0</span></div>
+        <div class="card">Time: <span id="time">60</span>s</div>
+        <div class="card">Level: <span id="level">1</span></div>
+        <div class="card">Best: <span id="best">0</span></div>
+      </div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="game" width="960" height="540" aria-label="Game canvas" role="img"></canvas>
+
+        <div id="startOverlay" class="overlay" aria-hidden="false">
+          <div class="panel">
+            <h2>Welcome to Garden Dash! 🍓🍌🍇</h2>
+            <p>Catch fruits, avoid bugs. <strong>Move your mouse</strong> (or drag) to control the basket. Keyboard ← → also works.</p>
+            <div class="btn-row">
+              <button class="btn" id="overlayStart">Start Game</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="ariaLive" aria-live="polite" style="position:absolute; left:-9999px; top:auto; width:1px; height:1px; overflow:hidden;">Score 0, Time 60 seconds.</div>
+      <div id="testLog" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    // --- Utility helpers
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const rand = (a,b) => Math.random() * (b-a) + a;
+    const choice = arr => arr[(Math.random()*arr.length)|0];
+
+    // --- DOM
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const muteBtn = document.getElementById('muteBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    const scoreEl = document.getElementById('score');
+    const timeEl = document.getElementById('time');
+    const levelEl = document.getElementById('level');
+    const bestEl = document.getElementById('best');
+    const ariaLive = document.getElementById('ariaLive');
+
+    const startOverlay = document.getElementById('startOverlay');
+    const overlayStart = document.getElementById('overlayStart');
+
+    // --- Audio (WebAudio minimal)
+    const AudioSys = (()=>{
+      let ctx = null;
+      let muted = false;
+      const ensure = () => {
+        if(!ctx){ const Ctx = window.AudioContext || window.webkitAudioContext; ctx = new Ctx(); }
+        if(ctx && ctx.state === 'suspended'){ ctx.resume(); }
+      };
+      const play = (type='sine', freq=440, dur=0.12, gain=0.05) => {
+        if(muted) return;
+        ensure();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type; osc.frequency.value = freq;
+        g.gain.setValueAtTime(gain, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now); osc.stop(now + dur);
+      };
+      const setMute = (v)=>{ muted = v; };
+      return { play, setMute, ensure };
+    })();
+
+    // --- Game state
+    const state = {
+      running: false, paused: false,
+      score: 0, time: 60, level: 1, best: Number(localStorage.getItem('garden_best')||0),
+      combo: 0, 
+      basket: { x: canvas.width/2, y: canvas.height-50, w:110, h:28, speed: 7 },
+      items: [], // falling entities
+      lastSpawn: 0,
+      input: { left:false, right:false },
+      lastFrame: 0,
+    };
+
+    bestEl.textContent = state.best;
+
+    // --- Entities
+    const FRUITS = ['🍎','🍌','🍇','🍓','🍉','🍐'];
+    const BAD = ['🐞','🐝'];
+    const POWER = ['⭐'];
+
+    function spawnItem(){
+      const kindR = Math.random();
+      let type='fruit', emoji=choice(FRUITS), val=5, timeDelta=0;
+      if(kindR < 0.12){ type='bad'; emoji=choice(BAD); val=-8; }
+      else if(kindR > 0.86){ type='power'; emoji='⭐'; val=0; timeDelta=5; }
+      const speed = rand(1.8, 2.6) + (state.level-1)*0.4;
+      const x = rand(40, canvas.width-40);
+      const size = rand(28, 40);
+      state.items.push({type, emoji, x, y:-20, vy:speed, size, val, timeDelta, caught:false});
+    }
+
+    function resetGame(){
+      state.score = 0; state.time = 60; state.level=1; state.combo=0;
+      state.items.length = 0; state.basket.x = canvas.width/2; state.paused=false;
+      updateHUD();
+    }
+
+    function startGame(){
+      resetGame();
+      state.running = true; startOverlay.style.display='none';
+      if (AudioSys.ensure) { try { AudioSys.ensure(); } catch(e){} }
+      state.lastFrame = performance.now();
+      requestAnimationFrame(loop);
+      ariaAnnounce(`Game started. 60 seconds.`);
+    }
+
+    function endGame(){
+      state.running = false;
+      if(state.score > state.best){ state.best = state.score; localStorage.setItem('garden_best', String(state.best)); }
+      bestEl.textContent = state.best;
+      startOverlay.style.display='flex';
+      startOverlay.querySelector('h2').textContent = `Great job! Final score: ${state.score}`;
+      startOverlay.querySelector('p')?.remove(); // ensure no stale text
+      AudioSys.play('triangle', 660, 0.2, 0.07);
+      ariaAnnounce(`Game over. Score ${state.score}. Best ${state.best}.`);
+    }
+
+    function levelUp(){
+      state.level++;
+      AudioSys.play('sine', 880, 0.15, 0.06);
+      ariaAnnounce(`Level ${state.level}`);
+    }
+
+    function updateHUD(){
+      scoreEl.textContent = state.score;
+      timeEl.textContent = Math.max(0, state.time|0);
+      levelEl.textContent = state.level;
+      ariaLive.textContent = `Score ${state.score}, Time ${state.time|0} seconds.`;
+    }
+
+    function rectsOverlap(ax,ay,aw,ah,bx,by,bw,bh){
+      return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+    }
+
+    // --- Input: keyboard optional
+    const setLeft = (v)=> state.input.left = v;
+    const setRight = (v)=> state.input.right = v;
+
+    document.addEventListener('keydown', e=>{
+      if(e.key==='ArrowLeft' || e.key==='a' || e.key==='A'){ setLeft(true); e.preventDefault(); }
+      else if(e.key==='ArrowRight'|| e.key==='d' || e.key==='D'){ setRight(true); e.preventDefault(); }
+      else if(e.key===' '){ e.preventDefault(); togglePause(); }
+    });
+
+    document.addEventListener('keyup', e=>{
+      if(e.key==='ArrowLeft' || e.key==='a' || e.key==='A') setLeft(false);
+      else if(e.key==='ArrowRight'|| e.key==='d' || e.key==='D') setRight(false);
+    });
+
+    // --- Mouse / Pointer control for basket (primary control)
+    function pointerToCanvasX(clientX){
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left; // CSS px
+      return clamp(x, state.basket.w/2, rect.width - state.basket.w/2);
+    }
+
+    function moveBasketTo(clientX){
+      const rect = canvas.getBoundingClientRect();
+      const cssX = pointerToCanvasX(clientX);
+      // Convert CSS px to canvas coordinate space using current transform ratio
+      const ratio = (window.devicePixelRatio || 1);
+      const scaleX = canvas.width / rect.width; // better than DPR alone when zoomed
+      state.basket.x = cssX * scaleX;
+    }
+
+    // track pointer even if leaving the canvas while dragging
+    canvas.addEventListener('pointerdown', (e)=>{ if(!state.running){ startGame(); } moveBasketTo(e.clientX); canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', (e)=>{ if(e.pressure===0 && !state.running) return; moveBasketTo(e.clientX); });
+    canvas.addEventListener('pointerup',   (e)=>{ canvas.releasePointerCapture?.(e.pointerId); });
+
+    // Buttons
+    startBtn.addEventListener('click', startGame);
+    overlayStart.addEventListener('click', startGame);
+    resetBtn.addEventListener('click', ()=>{ resetGame(); startOverlay.style.display='flex'; });
+
+    function togglePause(){
+      if(!state.running) return;
+      state.paused = !state.paused;
+      pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+      ariaAnnounce(state.paused ? 'Paused' : 'Resumed');
+      if(!state.paused){ state.lastFrame = performance.now(); requestAnimationFrame(loop); }
+    }
+
+    function ariaAnnounce(text){ ariaLive.textContent = text; }
+
+    // --- Game Loop
+    function loop(ts){
+      if(!state.running || state.paused) return;
+      const dt = Math.min(0.05, (ts - state.lastFrame)/1000); // clamp large dt
+      state.lastFrame = ts;
+
+      // Update time
+      state.time -= dt;
+      if(state.time <= 0){ state.time = 0; updateHUD(); endGame(); return; }
+
+      // Spawn
+      state.lastSpawn += dt;
+      const spawnEvery = Math.max(0.25, 0.8 - state.level*0.05);
+      if(state.lastSpawn > spawnEvery){ state.lastSpawn = 0; spawnItem(); }
+
+      // Move basket by keyboard (mouse overrides directly via pointer handlers)
+      const s = state.basket.speed + (state.level-1)*0.5;
+      if(state.input.left) state.basket.x -= s*8*dt;
+      if(state.input.right) state.basket.x += s*8*dt;
+      state.basket.x = clamp(state.basket.x, state.basket.w/2, canvas.width - state.basket.w/2);
+
+      // Update items
+      for(const it of state.items){ it.y += it.vy * 60 * dt; }
+      // Collisions & off-screen
+      const b = state.basket; const bx=b.x-b.w/2, by=b.y-b.h/2, bw=b.w, bh=b.h;
+      let scoredThisFrame=false;
+      state.items = state.items.filter(it=>{
+        const iw = it.size, ih = it.size;
+        if(rectsOverlap(bx,by,bw,bh, it.x-iw/2, it.y-ih/2, iw, ih)){
+          it.caught = true;
+          if(it.type==='fruit'){
+            state.combo = Math.min(10, state.combo+1);
+            const bonus = Math.floor(state.combo/5); // small combo bonus
+            state.score += it.val + bonus;
+            AudioSys.play('sine', 660+state.combo*10, 0.08, 0.05);
+            scoredThisFrame=true;
+          }else if(it.type==='bad'){
+            state.combo = 0; state.score = Math.max(0, state.score + it.val); state.time = Math.max(0, state.time - 2);
+            AudioSys.play('sawtooth', 160, 0.12, 0.06);
+          }else if(it.type==='power'){
+            state.time = Math.min(120, state.time + it.timeDelta); AudioSys.play('triangle', 920, 0.15, 0.06);
+          }
+          return false; // remove
+        }
+        return it.y < canvas.height + 40; // keep if on screen
+      });
+
+      // Level up check
+      if(scoredThisFrame && state.score > 0 && state.score % 30 === 0){ levelUp(); }
+
+      // Render
+      draw();
+
+      // HUD
+      updateHUD();
+
+      requestAnimationFrame(loop);
+    }
+
+    // --- Draw
+    function draw(){
+      // background sky gradient
+      const g = ctx.createLinearGradient(0,0,0,canvas.height);
+      g.addColorStop(0,'#b3e9ff'); g.addColorStop(1,'#e6ffe6');
+      ctx.fillStyle = g; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      // cute hills
+      drawHill(120, 420, 300, '#a7f3d0');
+      drawHill(420, 450, 380, '#86efac');
+      drawHill(820, 430, 320, '#bbf7d0');
+
+      // sun (also acts as a minimal cursor hint)
+      ctx.font = '48px system-ui'; ctx.fillText('☀️', 24, 56);
+
+      // items
+      for(const it of state.items){
+        ctx.save();
+        ctx.font = `${it.size}px system-ui`;
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText(it.emoji, it.x, it.y);
+        ctx.restore();
+      }
+
+      // basket
+      const b = state.basket;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fillRect(-b.w/2, -b.h/2+10, b.w, b.h);
+      // basket body
+      const grd = ctx.createLinearGradient(-b.w/2, -b.h/2, b.w/2, b.h/2);
+      grd.addColorStop(0,'#eab308'); grd.addColorStop(1,'#facc15');
+      ctx.fillStyle = grd; roundRect(ctx, -b.w/2, -b.h/2, b.w, b.h, 10, true);
+      // handle
+      ctx.lineWidth = 6; ctx.strokeStyle = '#b45309';
+      ctx.beginPath(); ctx.arc(0, -b.h/2, b.w/2-10, Math.PI, 0); ctx.stroke();
+      ctx.restore();
+
+      // ground
+      ctx.fillStyle = '#34d399'; ctx.fillRect(0, canvas.height-24, canvas.width, 24);
+      ctx.fillStyle = '#059669'; ctx.fillRect(0, canvas.height-20, canvas.width, 20);
+    }
+
+    function drawHill(cx, cy, r, color){
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 0); ctx.fill();
+    }
+
+    function roundRect(ctx, x, y, w, h, r, fill){
+      const rr = Math.min(r, w/2, h/2);
+      ctx.beginPath();
+      ctx.moveTo(x+rr, y);
+      ctx.lineTo(x+w-rr, y);
+      ctx.quadraticCurveTo(x+w, y, x+w, y+rr);
+      ctx.lineTo(x+w, y+h-rr);
+      ctx.quadraticCurveTo(x+w, y+h, x+w-rr, y+h);
+      ctx.lineTo(x+rr, y+h);
+      ctx.quadraticCurveTo(x, y+h, x, y+h-rr);
+      ctx.lineTo(x, y+rr);
+      ctx.quadraticCurveTo(x, y, x+rr, y);
+      if(fill) ctx.fill(); else ctx.stroke();
+    }
+
+    // --- Resize handling: keep canvas crisp on HiDPI
+    function fitCanvas(){
+      const ratio = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      // reposition basket based on new height
+      state.basket.y = canvas.height/ratio - 40;
+    }
+    new ResizeObserver(fitCanvas).observe(document.getElementById('canvasWrap'));
+    fitCanvas();
+
+    // Start in overlay mode
+    resetGame();
+
+    // --- Developer sanity tests (open with #test in URL to run & show log)
+    function runTests(){
+      const logEl = document.getElementById('testLog');
+      const logs = [];
+      function log(msg){ console.log(msg); logs.push(msg); }
+      function expect(cond, msg){ if(!cond) throw new Error(msg); }
+      function test(name, fn){
+        try{ fn(); log(`✔ ${name}`); }
+        catch(e){ log(`✘ ${name} — ${e.message}`); }
+      }
+
+      // 1) Keyboard input state toggling (kept for backward compatibility)
+      test('ArrowLeft keydown sets left=true and keyup resets', ()=>{
+        state.input.left=false; 
+        document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true}));
+        expect(state.input.left === true, 'left not set on keydown');
+        document.dispatchEvent(new KeyboardEvent('keyup', {key:'ArrowLeft', bubbles:true}));
+        expect(state.input.left === false, 'left not reset on keyup');
+      });
+
+      test('ArrowRight keydown sets right=true and keyup resets', ()=>{
+        state.input.right=false; 
+        document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+        expect(state.input.right === true, 'right not set on keydown');
+        document.dispatchEvent(new KeyboardEvent('keyup', {key:'ArrowRight', bubbles:true}));
+        expect(state.input.right === false, 'right not reset on keyup');
+      });
+
+      // 2) Mouse movement updates basket.x
+      test('pointer move maps to basket.x within bounds', ()=>{
+        const realRect = canvas.getBoundingClientRect;
+        canvas.getBoundingClientRect = () => ({left: 100, top: 0, width: 800, height: 450, right:900, bottom:450});
+        const centerClientX = 100 + 400; // center of fake rect
+        moveBasketTo(centerClientX);
+        expect(Math.abs(state.basket.x - (canvas.width/2)) < 3, 'basket not centered after move');
+        // Near left edge
+        moveBasketTo(100+5);
+        expect(state.basket.x >= state.basket.w/2 - 0.01, 'basket went beyond left bound');
+        // Near right edge
+        moveBasketTo(100+795);
+        expect(state.basket.x <= canvas.width - state.basket.w/2 + 0.01, 'basket went beyond right bound');
+        canvas.getBoundingClientRect = realRect;
+      });
+
+      // 3) Spawning items increases list size
+      test('spawnItem pushes an item', ()=>{
+        const n = state.items.length; spawnItem();
+        expect(state.items.length === n+1, 'item not spawned');
+      });
+
+      // 4) fitCanvas sets basket.y near bottom
+      test('fitCanvas adjusts basket.y', ()=>{
+        fitCanvas();
+        expect(Math.abs(state.basket.y - (canvas.getBoundingClientRect().height - 40)) < 2, 'basket.y not adjusted');
+      });
+
+      // 5) UI has no left/right pads anymore
+      test('left/right touch pads removed', ()=>{
+        expect(document.getElementById('leftPad') === null && document.getElementById('rightPad') === null, 'touch pads should be removed');
+      });
+
+      logEl.textContent = logs.join('\n');
+      logEl.classList.add('show');
+    }
+
+    if (location.hash.includes('test')){
+      // Defer to let initial layout settle
+      setTimeout(runTests, 50);
+    }
+
+  })();
+  </script>
+</body>
+</html>
